@@ -274,14 +274,29 @@ public class MainActivity extends Activity {
     private Object newProc(String cmd) {
         try {
             Object svc = service();
-            if (svc == null) return null;
+            if (svc == null) { log("创建 Shizuku 进程失败：服务未连接"); return null; }
             for (Method m : svc.getClass().getMethods()) {
                 if (m.getName().equals("newProcess")) {
                     return m.invoke(svc, new String[]{"sh", "-c", cmd}, null, null);
                 }
             }
-        } catch (Throwable t) { }
+            log("创建 Shizuku 进程失败：未找到 newProcess 接口");
+        } catch (Throwable t) {
+            log("创建 Shizuku 进程失败：" + t);
+        }
         return null;
+    }
+
+    private OutputStream processOutput(Object process) throws Exception {
+        android.os.ParcelFileDescriptor fd = (android.os.ParcelFileDescriptor)
+                process.getClass().getMethod("getOutputStream").invoke(process);
+        return new android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd);
+    }
+
+    private InputStream processInput(Object process) throws Exception {
+        android.os.ParcelFileDescriptor fd = (android.os.ParcelFileDescriptor)
+                process.getClass().getMethod("getInputStream").invoke(process);
+        return new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd);
     }
 
     // ---------- 文件选择 ----------
@@ -509,23 +524,28 @@ public class MainActivity extends Activity {
         try {
             Object p = newProc("cat > " + dst + " && chmod " + mode + " " + dst + " && echo PUSH_OK");
             if (p == null) return false;
-            OutputStream os = (OutputStream) p.getClass().getMethod("getOutputStream").invoke(p);
+            OutputStream os = processOutput(p);
             os.write(data);
             os.flush();
             os.close();
-            InputStream is = (InputStream) p.getClass().getMethod("getInputStream").invoke(p);
+            InputStream is = processInput(p);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
             while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
             p.getClass().getMethod("waitFor").invoke(p);
-            return new String(bos.toByteArray(), "UTF-8").contains("PUSH_OK");
-        } catch (Throwable t) { return false; }
+            String result = new String(bos.toByteArray(), "UTF-8");
+            if (!result.contains("PUSH_OK")) log("远端推送命令未成功：" + result.trim());
+            return result.contains("PUSH_OK");
+        } catch (Throwable t) {
+            log("推送过程异常：" + t);
+            return false;
+        }
     }
 
     private void stream(Object p) {
         try {
-            InputStream is = (InputStream) p.getClass().getMethod("getInputStream").invoke(p);
+            InputStream is = processInput(p);
             byte[] buf = new byte[4096];
             int n;
             while ((n = is.read(buf)) > 0) {
